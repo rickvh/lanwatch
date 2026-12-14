@@ -200,14 +200,22 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 	for i, n := range neighbors {
 		ips[i] = n.IP
 	}
+	// Reverse DNS runs alongside the port scan.
+	var names map[string]string
+	namesDone := make(chan struct{})
+	go func() {
+		defer close(namesDone)
+		names = LookupHostnames(ctx, ips)
+	}()
 	open := ScanPorts(ctx, ips, set.Ports)
+	<-namesDone
 	if err := ctx.Err(); err != nil {
 		return err // incomplete: do not record
 	}
 
 	hosts := make([]store.Host, len(neighbors))
 	for i, n := range neighbors {
-		hosts[i] = store.Host{MAC: n.MAC, IP: n.IP, OpenPorts: open[n.IP]}
+		hosts[i] = store.Host{MAC: n.MAC, IP: n.IP, Hostname: names[n.IP], OpenPorts: open[n.IP]}
 	}
 	s.store.Update(set.Interface, time.Now(), hosts)
 	return nil

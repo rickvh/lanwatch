@@ -33,6 +33,8 @@ async function api(method, url, body) {
 const sorters = {
   mac: (d) => d.mac,
   ip: (d) => ipNum(d.ip),
+  hostname: (d) => d.hostname.toLowerCase(),
+  vendor: (d) => d.vendor.toLowerCase(),
   description: (d) => d.description.toLowerCase(),
   firstSeen: (d) => Date.parse(d.firstSeen),
   lastSeen: (d) => Date.parse(d.lastSeen),
@@ -123,6 +125,8 @@ function row(d) {
   tr.append(
     el("td", { className: "mono", textContent: d.mac }),
     el("td", { className: "mono", textContent: d.ip }),
+    el("td", { textContent: d.hostname }),
+    el("td", { textContent: d.vendor }),
     el("td", {}, desc),
     el("td", { textContent: fmt(d.firstSeen) }),
     el("td", { textContent: fmt(d.lastSeen) }),

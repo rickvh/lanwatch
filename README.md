@@ -4,8 +4,9 @@ LanWatch scans your LAN (or one VLAN) and shows the devices it finds (MAC, IP) a
 their open TCP ports in a web page, together with a summary of the network: subnet,
 own IP/MAC, gateway, DHCP server, DNS servers and internet connectivity.
 
-* Devices seen in the last scan are **green**; devices no longer seen are **grey**.
+Devices seen in the last scan are **green**; devices no longer seen are **grey**.
 * Ports open in the last scan are green; ports seen earlier but not in the last scan are grey.
+* Each device shows its **vendor** (from the embedded IEEE registry, offline; locally administered/randomized MACs are labelled as such) and its **hostname** (reverse DNS, with mDNS as a fallback).
 * Interval, ports and interface are editable in the page. Interfaces and devices can get a description (e.g. `VLAN 10`).
 * State is kept in memory only: history and edited settings reset when LanWatch restarts.
 
@@ -53,7 +54,15 @@ sudo ./lanwatch -i 60 -p 22,80,443     # or: sudo setcap cap_net_raw+ep ./lanwat
   Inside a container, mount them read-only, e.g. `-v /var/lib/dhcp:/var/lib/dhcp:ro`; otherwise it shows "unknown".
 * The DNS servers come from `/etc/resolv.conf` (may be `127.0.0.53` with systemd-resolved).
 * The internet check is a TCP connect to 1.1.1.1/8.8.8.8 port 443 via the host's default route.
+* Hostnames come from two sources, queried in parallel for every device found: a reverse DNS (PTR) query to the
+  DNS server(s) of the host (works when e.g. your router serves DHCP clients), and a unicast mDNS query sent
+  to the device itself (works for Apple, Linux/avahi and many printers; gives names like `my-phone.local`).
+  DNS wins if both answer. NetBIOS names are not looked up. A hostname that can't be resolved in a later scan
+  keeps its last known value.
+* The vendor registry is embedded in the binary (`internal/oui/oui.tsv.gz`, from the IEEE MA-L/MA-M/MA-S lists).
+  Refresh it with `go generate ./internal/oui`.
 * Only devices that answer ARP are found; port scans are TCP connect scans.
+
 
 ## Development
 

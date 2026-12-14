@@ -114,3 +114,22 @@ func TestDescriptions(t *testing.T) {
 		t.Fatal("iface desc")
 	}
 }
+
+func TestHostnameAndVendor(t *testing.T) {
+	s := New()
+	s.Update("eth0", time.Unix(1, 0), []Host{{MAC: "00:00:0c:12:34:56", IP: "10.0.0.2", Hostname: "sw1.lan"}})
+	// a failed lookup in the next scan must not erase the known name
+	s.Update("eth0", time.Unix(2, 0), []Host{{MAC: "00:00:0c:12:34:56", IP: "10.0.0.2"}})
+	d := s.Devices("eth0")[0]
+	if d.Hostname != "sw1.lan" {
+		t.Fatalf("hostname %q", d.Hostname)
+	}
+	if d.Vendor == "" {
+		t.Fatal("vendor missing")
+	}
+	// a changed name replaces the old one
+	s.Update("eth0", time.Unix(3, 0), []Host{{MAC: "00:00:0c:12:34:56", IP: "10.0.0.2", Hostname: "sw2.lan"}})
+	if d := s.Devices("eth0")[0]; d.Hostname != "sw2.lan" {
+		t.Fatalf("hostname %q", d.Hostname)
+	}
+}

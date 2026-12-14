@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 )
@@ -74,5 +75,32 @@ func TestScanPorts(t *testing.T) {
 	got := res["127.0.0.1"]
 	if len(got) != 1 || got[0] != open {
 		t.Fatalf("got %v want [%d]", got, open)
+	}
+}
+
+func TestLookupHostnames(t *testing.T) {
+	old, oldM := lookupAddr, lookupMDNS
+	defer func() { lookupAddr, lookupMDNS = old, oldM }()
+	lookupMDNS = func(ctx context.Context, ip string) (string, error) {
+		switch ip {
+		case "10.0.0.2":
+			return "ignored.local", nil // DNS wins
+		case "10.0.0.3":
+			return "phone.local.", nil // DNS has nothing: mDNS used
+		}
+		return "", errors.New("no answer")
+	}
+	lookupAddr = func(ctx context.Context, ip string) ([]string, error) {
+		switch ip {
+		case "10.0.0.2":
+			return []string{"printer.lan."}, nil
+		case "10.0.0.3":
+			return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
+		}
+		return nil, nil
+	}
+	got := LookupHostnames(context.Background(), []string{"10.0.0.2", "10.0.0.3", "10.0.0.4"})
+	if len(got) != 2 || got["10.0.0.2"] != "printer.lan" || got["10.0.0.3"] != "phone.local" {
+		t.Fatalf("got %v", got)
 	}
 }

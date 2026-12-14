@@ -7,12 +7,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lanwatch/internal/oui"
 )
 
 // Host is one device found by a scan.
 type Host struct {
 	MAC       string // normalized, lower-case
 	IP        string
+	Hostname  string // reverse-DNS name, "" if unknown
 	OpenPorts []int
 }
 
@@ -27,6 +30,8 @@ type PortView struct {
 type DeviceView struct {
 	MAC         string     `json:"mac"`
 	IP          string     `json:"ip"`
+	Hostname    string     `json:"hostname"`
+	Vendor      string     `json:"vendor"`
 	Description string     `json:"description"`
 	FirstSeen   time.Time  `json:"firstSeen"`
 	LastSeen    time.Time  `json:"lastSeen"`
@@ -40,11 +45,12 @@ type port struct {
 }
 
 type device struct {
-	ip      string
-	first   time.Time
-	last    time.Time
-	present bool
-	ports   map[int]*port
+	ip       string
+	hostname string
+	first    time.Time
+	last     time.Time
+	present  bool
+	ports    map[int]*port
 }
 
 type network struct {
@@ -92,6 +98,9 @@ func (s *Store) Update(iface string, at time.Time, hosts []Host) {
 			n.devices[h.MAC] = d
 		}
 		d.ip = h.IP
+		if h.Hostname != "" { // keep the last known name if a lookup fails
+			d.hostname = h.Hostname
+		}
 		d.last = at
 		d.present = true
 		for _, num := range h.OpenPorts {
@@ -131,6 +140,8 @@ func (s *Store) Devices(iface string) []DeviceView {
 		v := DeviceView{
 			MAC:         mac,
 			IP:          d.ip,
+			Hostname:    d.hostname,
+			Vendor:      oui.Vendor(mac),
 			Description: s.devDesc[mac],
 			FirstSeen:   d.first,
 			LastSeen:    d.last,
