@@ -9,6 +9,9 @@
 <body>
 <header>
   <h1>LanWatch</h1>
+  <label class="ifacepick">Interface
+    <select id="s-iface"></select>
+  </label>
   <div id="scanstatus">
     <span>Last scan: <b id="lastscan">–</b></span>
     <span>Next scan: <b id="nextscan">–</b></span>
@@ -19,17 +22,11 @@
 
 <section class="cards">
   <div class="card">
-    <h2>Network <span id="netdesc" class="muted"></span></h2>
+    <h2>Network <input id="netdesc" class="netdesc" maxlength="100" placeholder="description, e.g. VLAN 10" aria-label="Interface description"></h2>
     <dl id="summary"></dl>
   </div>
   <form class="card" id="settings">
     <h2>Settings</h2>
-    <label>Interface
-      <select id="s-iface"></select>
-    </label>
-    <label>Interface description
-      <input id="s-ifdesc" maxlength="100" placeholder="e.g. VLAN 10">
-    </label>
     <label>Method
       <select id="s-method">
         <option value="mac">MAC – ARP sweep of the selected interface's subnet</option>

@@ -48,3 +48,8 @@ fieldset { border: 1px solid #8884; border-radius: 4px; margin: 0 0 .6em; paddin
 fieldset:disabled { opacity: .5; }
 label.check { display: block; }
 label.check input { width: auto; }
+
+input.netdesc { font: inherit; font-weight: normal; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 1px 6px; width: 60%; }
+input.netdesc:hover, input.netdesc:focus { border-color: var(--muted); color: inherit; }
+
+.ifacepick { display: flex; gap: 6px; align-items: baseline; }

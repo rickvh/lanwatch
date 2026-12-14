@@ -59,7 +59,7 @@ document.querySelectorAll("th[data-key]").forEach((th) =>
 // ---- rendering ----
 function renderSummary() {
   const s = state.summary;
-  $("netdesc").textContent = state.interfaceDescription ? "– " + state.interfaceDescription : "";
+  if (document.activeElement !== $("netdesc")) $("netdesc").value = state.interfaceDescription || "";
   const rows = [
     ["Interface", s.interface],
     ["Subnet", s.subnet],
@@ -78,9 +78,9 @@ function renderSummary() {
   );
 }
 
-function renderSettings() {
-  if (settingsDirty) return; // do not clobber what the user is typing
+function renderIface() {
   const sel = $("s-iface");
+  if (document.activeElement === sel) return; // keep the dropdown open while choosing
   sel.replaceChildren(
     ...state.interfaces.map((i) =>
       el("option", {
@@ -90,7 +90,10 @@ function renderSettings() {
       })
     )
   );
-  $("s-ifdesc").value = state.interfaceDescription || "";
+}
+
+function renderSettings() {
+  if (settingsDirty) return; // do not clobber what the user is typing
   $("s-method").value = state.settings.method || "mac";
   renderInclude();
   $("s-interval").value = state.settings.interval;
@@ -182,6 +185,7 @@ async function refresh() {
     clockOffset = Date.parse(state.serverTime) - Date.now();
     showError(state.error ? "Last scan failed: " + state.error : "");
     renderSummary();
+    renderIface();
     renderSettings();
     renderTable(false);
     renderTimer();
@@ -192,19 +196,41 @@ async function refresh() {
 
 $("settings").addEventListener("input", () => { settingsDirty = true; });
 $("s-method").addEventListener("change", () => { $("s-include").disabled = $("s-method").value !== "ip"; });
-$("s-iface").addEventListener("change", () => {
-  markSelfInclude();
-  // show the description already stored for the newly selected interface
-  const i = state.interfaces.find((x) => x.name === $("s-iface").value);
-  $("s-ifdesc").value = i ? i.description : "";
+$("s-iface").addEventListener("change", async () => {
+  const s = state.settings;
+  try {
+    await api("PUT", "/api/settings", {
+      interface: $("s-iface").value,
+      method: s.method || "mac",
+      exclude: s.exclude || [],
+      interval: s.interval,
+      ports: s.ports,
+    });
+    settingsDirty = false;
+    await refresh();
+  } catch (e) {
+    showError(e.message);
+    $("s-iface").value = s.interface;
+  }
+});
+// auto-save the description of the interface shown in the Network card
+$("netdesc").addEventListener("change", async () => {
+  const name = state.summary && state.summary.interface;
+  if (!name) return;
+  try {
+    await api("PUT", `/api/interfaces/${encodeURIComponent(name)}/description`, { description: $("netdesc").value.trim() });
+    $("saved").textContent = "saved";
+    setTimeout(() => ($("saved").textContent = ""), 2000);
+    await refresh();
+  } catch (e) {
+    showError(e.message);
+  }
 });
 $("settings").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const name = $("s-iface").value;
   try {
-    await api("PUT", `/api/interfaces/${encodeURIComponent(name)}/description`, { description: $("s-ifdesc").value });
     await api("PUT", "/api/settings", {
-      interface: name,
+      interface: state.settings.interface,
       method: $("s-method").value,
       exclude: [...$("s-include-list").querySelectorAll("input:not(:checked)")].map((c) => c.value),
       interval: parseInt($("s-interval").value, 10),
