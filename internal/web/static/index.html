@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanWatch</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>LanWatch</h1>
+  <div id="scanstatus">
+    <span>Last scan: <b id="lastscan">–</b></span>
+    <span>Next scan: <b id="nextscan">–</b></span>
+  </div>
+</header>
+
+<div id="error" class="error" hidden></div>
+
+<section class="cards">
+  <div class="card">
+    <h2>Network <span id="netdesc" class="muted"></span></h2>
+    <dl id="summary"></dl>
+  </div>
+  <form class="card" id="settings">
+    <h2>Settings</h2>
+    <label>Interface
+      <select id="s-iface"></select>
+    </label>
+    <label>Interface description
+      <input id="s-ifdesc" maxlength="100" placeholder="e.g. VLAN 10">
+    </label>
+    <label>Scan interval (seconds)
+      <input id="s-interval" type="number" min="5" step="1">
+    </label>
+    <label>Ports
+      <input id="s-ports" placeholder="22,80,443,8000-8100">
+    </label>
+    <div class="actions">
+      <button type="submit">Save</button>
+      <span id="saved" class="muted"></span>
+    </div>
+  </form>
+</section>
+
+<section>
+  <table id="devices">
+    <thead>
+      <tr>
+        <th data-key="mac">MAC</th>
+        <th data-key="ip">IP</th>
+        <th data-key="description">Description</th>
+        <th data-key="firstSeen">First seen</th>
+        <th data-key="lastSeen">Last seen</th>
+        <th data-key="ports">Ports</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <p id="empty" class="muted" hidden>No devices found yet.</p>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

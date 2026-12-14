@@ -1,0 +1,63 @@
+# LanWatch
+
+LanWatch scans your LAN (or one VLAN) and shows the devices it finds (MAC, IP) and
+their open TCP ports in a web page, together with a summary of the network: subnet,
+own IP/MAC, gateway, DHCP server, DNS servers and internet connectivity.
+
+* Devices seen in the last scan are **green**; devices no longer seen are **grey**.
+* Ports open in the last scan are green; ports seen earlier but not in the last scan are grey.
+* Interval, ports and interface are editable in the page. Interfaces and devices can get a description (e.g. `VLAN 10`).
+* State is kept in memory only: history and edited settings reset when LanWatch restarts.
+
+## Run (Docker, Linux host)
+
+```sh
+docker build -t lanwatch .
+docker run -d --name lanwatch --restart unless-stopped \
+  --network host --cap-drop ALL --cap-add NET_RAW \
+  lanwatch -i 60 -p 22 -p 80,443 -p 8000-8100
+```
+
+Then open `http://<host>:8080`. Or use `docker compose up -d`.
+
+* `--network host` is required: the ARP sweep must see the host's real interfaces.
+  It does **not** reach your LAN from Docker Desktop (macOS/Windows), where containers run in a VM.
+* `NET_RAW` is the only capability needed.
+* **The web interface has no authentication.** Anyone who can reach the port can change the
+  settings. Restrict access with `--listen 127.0.0.1:8080` or a firewall.
+
+## Without Docker
+
+```sh
+go build -o lanwatch ./cmd/lanwatch
+sudo ./lanwatch -i 60 -p 22,80,443     # or: sudo setcap cap_net_raw+ep ./lanwatch
+```
+
+## Options
+
+| Flag | Description |
+|------|-------------|
+| `-i`, `--interval` | scan interval in seconds (default 60, minimum 5) |
+| `-p`, `--ports` | ports or ranges, e.g. `22,80,8000-8100`; repeatable; replaces the default list |
+| `-I`, `--interface` | interface to scan (default: the interface of the default route) |
+| `--listen` | web interface address (default `:8080`) |
+| `--describe-interface name=text` | description of an interface, repeatable (`--describe-interface eth1="VLAN 10"`) |
+| `--describe-device mac=text` | description of a device, repeatable |
+
+## Notes and limits
+
+* One interface is scanned at a time; switch in the page or with `-I`. Each interface keeps its own history while LanWatch runs.
+  Tagged VLAN sub-interfaces (`eth0.10`) appear as normal interfaces.
+* Subnets larger than a /16 are refused.
+* The DHCP server is found on a best-effort basis from lease files (systemd-networkd, NetworkManager, dhclient).
+  Inside a container, mount them read-only, e.g. `-v /var/lib/dhcp:/var/lib/dhcp:ro`; otherwise it shows "unknown".
+* The DNS servers come from `/etc/resolv.conf` (may be `127.0.0.53` with systemd-resolved).
+* The internet check is a TCP connect to 1.1.1.1/8.8.8.8 port 443 via the host's default route.
+* Only devices that answer ARP are found; port scans are TCP connect scans.
+
+## Development
+
+```sh
+go test ./...                         # runs on macOS too; ARP sweeping itself needs Linux
+GOOS=linux go vet ./...
+```

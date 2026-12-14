@@ -1,0 +1,9 @@
+services:
+  lanwatch:
+    build: .
+    image: lanwatch
+    restart: unless-stopped
+    network_mode: host      # required: ARP needs direct access to the host's interfaces
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]      # raw sockets for the ARP sweep
+    command: ["-i", "60", "-p", "22,80,443,445,3389,8080"]
