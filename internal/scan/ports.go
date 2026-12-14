@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"sort"
 	"strconv"
@@ -76,6 +77,7 @@ func scanPorts(ctx context.Context, d *net.Dialer, hosts []string, ports []int) 
 	}
 feed:
 	for _, h := range hosts {
+		log.Printf("scanning %s", h)
 		for _, p := range ports {
 			select {
 			case jobs <- job{h, p}:

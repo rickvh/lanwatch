@@ -248,6 +248,8 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 		dialer = &net.Dialer{Timeout: portDialTimeout}
 	}
 
+	log.Printf("scan of %s (%s method): %d host(s) found by ARP, %d extra address(es) to probe", set.Interface, set.Method, len(neighbors), len(targets))
+
 	// Hosts in other subnets have no MAC we can see: they count as found when
 	// they accept or refuse a connection from the selected interface.
 	open := map[string][]int{}
