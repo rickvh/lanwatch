@@ -44,3 +44,7 @@ td input:hover, td input:focus { border-color: var(--border); background: var(--
 .port { display: inline-block; margin: 1px 3px 1px 0; padding: 1px 7px; border-radius: 10px; font-family: ui-monospace, monospace; font-size: 12px; }
 .port.open { background: var(--green); color: #fff; }
 .port.gone { background: var(--grey); color: #fff; opacity: .7; }
+fieldset { border: 1px solid #8884; border-radius: 4px; margin: 0 0 .6em; padding: .3em .6em; }
+fieldset:disabled { opacity: .5; }
+label.check { display: block; }
+label.check input { width: auto; }

@@ -49,10 +49,11 @@ type ifaceJSON struct {
 
 type stateJSON struct {
 	Settings struct {
-		Interval  int    `json:"interval"`
-		Ports     string `json:"ports"`
-		Interface string `json:"interface"`
-		Method    string `json:"method"`
+		Interval  int      `json:"interval"`
+		Ports     string   `json:"ports"`
+		Interface string   `json:"interface"`
+		Method    string   `json:"method"`
+		Exclude   []string `json:"exclude"`
 	} `json:"settings"`
 	Summary              netinfo.Summary    `json:"summary"`
 	Interfaces           []ifaceJSON        `json:"interfaces"`
@@ -72,6 +73,10 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	out.Settings.Ports = config.FormatPorts(st.Settings.Ports)
 	out.Settings.Interface = st.Settings.Interface
 	out.Settings.Method = st.Settings.Method
+	out.Settings.Exclude = st.Settings.Exclude
+	if out.Settings.Exclude == nil {
+		out.Settings.Exclude = []string{}
+	}
 	out.Summary = st.Summary
 	out.Scanning = st.Scanning
 	out.Error = st.Err
@@ -97,10 +102,11 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Interval  int    `json:"interval"`
-		Ports     string `json:"ports"`
-		Interface string `json:"interface"`
-		Method    string `json:"method"`
+		Interval  int      `json:"interval"`
+		Ports     string   `json:"ports"`
+		Interface string   `json:"interface"`
+		Method    string   `json:"method"`
+		Exclude   []string `json:"exclude"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -110,7 +116,7 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.sc.Apply(scan.Settings{Interval: in.Interval, Ports: ports, Interface: in.Interface, Method: in.Method}); err != nil {
+	if err := s.sc.Apply(scan.Settings{Interval: in.Interval, Ports: ports, Interface: in.Interface, Method: in.Method, Exclude: in.Exclude}); err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}

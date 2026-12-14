@@ -18,7 +18,8 @@ type Settings struct {
 	Interval  int // seconds
 	Ports     []int
 	Interface string
-	Method    string // MethodMAC or MethodIP
+	Method    string   // MethodMAC or MethodIP
+	Exclude   []string // interfaces left out of an IP scan (the selected one is always scanned)
 }
 
 // Scan methods.
@@ -86,6 +87,7 @@ func (s *Scanner) State() State {
 	defer s.mu.Unlock()
 	st := State{Settings: s.settings, Scanning: s.scanning, Err: s.lastErr, Summary: s.summary}
 	st.Settings.Ports = append([]int(nil), s.settings.Ports...)
+	st.Settings.Exclude = append([]string(nil), s.settings.Exclude...)
 	if !s.scanning {
 		st.NextScan = s.nextScan
 	}
@@ -116,7 +118,7 @@ func (s *Scanner) Apply(n Settings) error {
 	old := s.settings
 	s.settings = n
 	switch {
-	case n.Interface != old.Interface || n.Method != old.Method:
+	case n.Interface != old.Interface || n.Method != old.Method || (n.Method == MethodIP && !sameSet(n.Exclude, old.Exclude)):
 		s.nextScan = time.Now()
 		if n.Interface != old.Interface {
 			s.summary = netinfo.Summary{Interface: n.Interface, DNS: []string{}}
@@ -134,6 +136,21 @@ func (s *Scanner) Apply(n Settings) error {
 	default:
 	}
 	return nil
+}
+
+func sameSet(a, b []string) bool {
+	m := map[string]bool{}
+	for _, x := range a {
+		m[x] = true
+	}
+	n := 0
+	for _, x := range b {
+		if !m[x] {
+			return false
+		}
+		n++
+	}
+	return n == len(m)
 }
 
 // Run scans until ctx is cancelled.
@@ -225,7 +242,7 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 			return err
 		}
 		dialer = dialerFrom(ifc)
-		targets = ipTargets(ifc, all)
+		targets = ipTargets(ifc, all, set.Exclude)
 	}
 	if dialer == nil {
 		dialer = &net.Dialer{Timeout: portDialTimeout}

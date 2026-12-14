@@ -92,8 +92,31 @@ function renderSettings() {
   );
   $("s-ifdesc").value = state.interfaceDescription || "";
   $("s-method").value = state.settings.method || "mac";
+  renderInclude();
   $("s-interval").value = state.settings.interval;
   $("s-ports").value = state.settings.ports;
+}
+
+function renderInclude() {
+  const list = $("s-include-list");
+  const excluded = new Set(state.settings.exclude || []);
+  const ip = $("s-method").value === "ip";
+  $("s-include").disabled = !ip;
+  list.replaceChildren(
+    ...state.interfaces.map((i) => {
+      const cb = el("input", { type: "checkbox", value: i.name, checked: !excluded.has(i.name) });
+      return el("label", { className: "check" }, cb, ` ${i.name} – ${i.subnet}`);
+    })
+  );
+  markSelfInclude();
+}
+
+// The selected interface's own subnet is always scanned (ARP).
+function markSelfInclude() {
+  const self = $("s-iface").value;
+  for (const cb of $("s-include-list").querySelectorAll("input")) {
+    if (cb.value === self) { cb.checked = true; cb.disabled = true; } else cb.disabled = false;
+  }
 }
 
 function renderTable(force) {
@@ -168,7 +191,9 @@ async function refresh() {
 }
 
 $("settings").addEventListener("input", () => { settingsDirty = true; });
+$("s-method").addEventListener("change", () => { $("s-include").disabled = $("s-method").value !== "ip"; });
 $("s-iface").addEventListener("change", () => {
+  markSelfInclude();
   // show the description already stored for the newly selected interface
   const i = state.interfaces.find((x) => x.name === $("s-iface").value);
   $("s-ifdesc").value = i ? i.description : "";
@@ -181,6 +206,7 @@ $("settings").addEventListener("submit", async (ev) => {
     await api("PUT", "/api/settings", {
       interface: name,
       method: $("s-method").value,
+      exclude: [...$("s-include-list").querySelectorAll("input:not(:checked)")].map((c) => c.value),
       interval: parseInt($("s-interval").value, 10),
       ports: $("s-ports").value,
     });
