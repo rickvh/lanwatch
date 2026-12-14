@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"sync"
 	"time"
 
@@ -17,7 +18,17 @@ type Settings struct {
 	Interval  int // seconds
 	Ports     []int
 	Interface string
+	Method    string // MethodMAC or MethodIP
 }
+
+// Scan methods.
+const (
+	// MethodMAC sweeps the selected interface's own subnet with ARP.
+	MethodMAC = "mac"
+	// MethodIP additionally probes every address in the subnets of all
+	// interfaces, always sending from the selected interface.
+	MethodIP = "ip"
+)
 
 // State is a snapshot of the scanner for the UI.
 type State struct {
@@ -62,7 +73,7 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 	s := &Scanner{
 		store:    st,
 		Sweep:    ARPSweep,
-		settings: Settings{Interval: cfg.Interval, Ports: cfg.Ports, Interface: name},
+		settings: Settings{Interval: cfg.Interval, Ports: cfg.Ports, Interface: name, Method: cfg.Method},
 		wake:     make(chan struct{}, 1),
 		summary:  netinfo.Summary{Interface: name, Subnet: ifc.Net.String(), IP: ifc.IP.String(), MAC: ifc.MAC.String(), DNS: []string{}},
 	}
@@ -91,6 +102,12 @@ func (s *Scanner) Apply(n Settings) error {
 	if len(n.Ports) == 0 {
 		return fmt.Errorf("at least one port is required")
 	}
+	if n.Method == "" {
+		n.Method = MethodMAC
+	}
+	if n.Method != MethodMAC && n.Method != MethodIP {
+		return fmt.Errorf("unknown scan method %q", n.Method)
+	}
 	if _, err := netinfo.Find(n.Interface); err != nil {
 		return err
 	}
@@ -99,9 +116,11 @@ func (s *Scanner) Apply(n Settings) error {
 	old := s.settings
 	s.settings = n
 	switch {
-	case n.Interface != old.Interface:
+	case n.Interface != old.Interface || n.Method != old.Method:
 		s.nextScan = time.Now()
-		s.summary = netinfo.Summary{Interface: n.Interface, DNS: []string{}}
+		if n.Interface != old.Interface {
+			s.summary = netinfo.Summary{Interface: n.Interface, DNS: []string{}}
+		}
 		if s.cancel != nil {
 			s.cancel()
 		}
@@ -196,18 +215,55 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 	if err != nil {
 		return err
 	}
+	var (
+		dialer  *net.Dialer // nil = default
+		targets []string    // extra addresses (other subnets) to discover by TCP probing
+	)
+	if set.Method == MethodIP {
+		all, err := netinfo.ListInterfaces()
+		if err != nil {
+			return err
+		}
+		dialer = dialerFrom(ifc)
+		targets = ipTargets(ifc, all)
+	}
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: portDialTimeout}
+	}
+
+	// Hosts in other subnets have no MAC we can see: they count as found when
+	// they accept or refuse a connection from the selected interface.
+	open := map[string][]int{}
+	if len(targets) > 0 {
+		o, alive := scanPorts(ctx, dialer, targets, set.Ports)
+		for _, ip := range targets {
+			if alive[ip] {
+				neighbors = append(neighbors, Neighbor{IP: ip})
+				open[ip] = o[ip]
+			}
+		}
+	}
 	ips := make([]string, len(neighbors))
 	for i, n := range neighbors {
 		ips[i] = n.IP
 	}
-	// Reverse DNS runs alongside the port scan.
+	// Reverse DNS runs alongside the port scan of the on-link hosts.
 	var names map[string]string
 	namesDone := make(chan struct{})
 	go func() {
 		defer close(namesDone)
 		names = LookupHostnames(ctx, ips)
 	}()
-	open := ScanPorts(ctx, ips, set.Ports)
+	var onLink []string
+	for _, n := range neighbors {
+		if n.MAC != "" {
+			onLink = append(onLink, n.IP)
+		}
+	}
+	o, _ := scanPorts(ctx, dialer, onLink, set.Ports)
+	for ip, v := range o {
+		open[ip] = v
+	}
 	<-namesDone
 	if err := ctx.Err(); err != nil {
 		return err // incomplete: do not record

@@ -13,7 +13,7 @@ import (
 
 // Host is one device found by a scan.
 type Host struct {
-	MAC       string // normalized, lower-case
+	MAC       string // normalized, lower-case; empty if unknown (hosts behind a router)
 	IP        string
 	Hostname  string // reverse-DNS name, "" if unknown
 	OpenPorts []int
@@ -38,6 +38,9 @@ type DeviceView struct {
 	Present     bool       `json:"present"` // seen in the last scan
 	Ports       []PortView `json:"ports"`
 }
+
+// ipKey prefixes device keys of hosts without a known MAC.
+const ipKey = "ip:"
 
 type port struct {
 	open bool
@@ -92,10 +95,14 @@ func (s *Store) Update(iface string, at time.Time, hosts []Host) {
 		}
 	}
 	for _, h := range hosts {
-		d := n.devices[h.MAC]
+		key := h.MAC
+		if key == "" {
+			key = ipKey + h.IP
+		}
+		d := n.devices[key]
 		if d == nil {
 			d = &device{first: at, ports: map[int]*port{}}
-			n.devices[h.MAC] = d
+			n.devices[key] = d
 		}
 		d.ip = h.IP
 		if h.Hostname != "" { // keep the last known name if a lookup fails
@@ -136,7 +143,11 @@ func (s *Store) Devices(iface string) []DeviceView {
 	if n == nil {
 		return out
 	}
-	for mac, d := range n.devices {
+	for key, d := range n.devices {
+		mac := key
+		if strings.HasPrefix(key, ipKey) {
+			mac = ""
+		}
 		v := DeviceView{
 			MAC:         mac,
 			IP:          d.ip,

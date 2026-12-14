@@ -30,6 +30,12 @@
     <label>Interface description
       <input id="s-ifdesc" maxlength="100" placeholder="e.g. VLAN 10">
     </label>
+    <label>Method
+      <select id="s-method">
+        <option value="mac">MAC – ARP sweep of the selected interface's subnet</option>
+        <option value="ip">IP – all subnets of all interfaces, sent from the selected interface</option>
+      </select>
+    </label>
     <label>Scan interval (seconds)
       <input id="s-interval" type="number" min="5" step="1">
     </label>

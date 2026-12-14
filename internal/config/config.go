@@ -25,6 +25,7 @@ type Config struct {
 	Interval           int
 	Ports              []int
 	Interface          string // empty = auto-detect (default route)
+	Method             string // "mac" (own subnet, ARP) or "ip" (all subnets of all interfaces)
 	Listen             string
 	IfaceDescriptions  map[string]string // interface name -> description
 	DeviceDescriptions map[string]string // normalized MAC -> description
@@ -58,6 +59,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		ports    stringList
 		iface    string
 		listen   string
+		method   string
 		ifDesc   = kvList{}
 		devDesc  = kvList{}
 	)
@@ -67,6 +69,8 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	fs.Var(&ports, "ports", "same as -p")
 	fs.StringVar(&iface, "I", "", "network interface to scan (default: interface of the default route)")
 	fs.StringVar(&iface, "interface", "", "same as -I")
+	fs.StringVar(&method, "m", "mac", "scan method: mac (ARP on the interface's subnet) or ip (also probe the subnets of all interfaces)")
+	fs.StringVar(&method, "method", "mac", "same as -m")
 	fs.StringVar(&listen, "listen", ":8080", "web interface listen address")
 	fs.Var(ifDesc, "describe-interface", "interface description, e.g. eth1=\"VLAN 10\" (repeatable)")
 	fs.Var(devDesc, "describe-device", "device description, e.g. aa:bb:cc:dd:ee:ff=\"Printer\" (repeatable)")
@@ -83,6 +87,9 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	}
 	if interval < MinInterval {
 		return nil, fmt.Errorf("interval must be at least %d seconds", MinInterval)
+	}
+	if method != "mac" && method != "ip" {
+		return nil, fmt.Errorf("method must be \"mac\" or \"ip\"")
 	}
 	if len(ports) == 0 {
 		ports = stringList{DefaultPorts}
@@ -105,6 +112,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		Interval:           interval,
 		Ports:              parsed,
 		Interface:          iface,
+		Method:             method,
 		Listen:             listen,
 		IfaceDescriptions:  ifDesc,
 		DeviceDescriptions: devs,

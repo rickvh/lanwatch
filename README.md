@@ -7,7 +7,7 @@ own IP/MAC, gateway, DHCP server, DNS servers and internet connectivity.
 Devices seen in the last scan are **green**; devices no longer seen are **grey**.
 * Ports open in the last scan are green; ports seen earlier but not in the last scan are grey.
 * Each device shows its **vendor** (from the embedded IEEE registry, offline; locally administered/randomized MACs are labelled as such) and its **hostname** (reverse DNS, with mDNS as a fallback).
-* Interval, ports and interface are editable in the page. Interfaces and devices can get a description (e.g. `VLAN 10`).
+* Method (`mac`: ARP sweep of the selected interface; `ip`: also probe all subnets of all interfaces over TCP, always from the selected interface; `-m` flag), interval, ports and interface are editable in the page. Interfaces and devices can get a description (e.g. `VLAN 10`).
 * State is kept in memory only: history and edited settings reset when LanWatch restarts.
 
 ## Run (Docker, Linux host)

@@ -91,6 +91,7 @@ function renderSettings() {
     )
   );
   $("s-ifdesc").value = state.interfaceDescription || "";
+  $("s-method").value = state.settings.method || "mac";
   $("s-interval").value = state.settings.interval;
   $("s-ports").value = state.settings.ports;
 }
@@ -108,7 +109,7 @@ function renderTable(force) {
 
 function row(d) {
   const tr = el("tr", { className: d.present ? "present" : "absent" });
-  const desc = el("input", { value: d.description, maxLength: 100 });
+  const desc = el("input", { value: d.description, maxLength: 100, disabled: !d.mac, title: d.mac ? "" : "no MAC address known (device is behind a router)" });
   desc.addEventListener("keydown", (e) => { if (e.key === "Enter") desc.blur(); });
   desc.addEventListener("change", async () => {
     try { await api("PUT", `/api/devices/${encodeURIComponent(d.mac)}/description`, { description: desc.value }); }
@@ -123,7 +124,7 @@ function row(d) {
     }));
   }
   tr.append(
-    el("td", { className: "mono", textContent: d.mac }),
+    el("td", { className: "mono", textContent: d.mac || "–" }),
     el("td", { className: "mono", textContent: d.ip }),
     el("td", { textContent: d.hostname }),
     el("td", { textContent: d.vendor }),
@@ -179,6 +180,7 @@ $("settings").addEventListener("submit", async (ev) => {
     await api("PUT", `/api/interfaces/${encodeURIComponent(name)}/description`, { description: $("s-ifdesc").value });
     await api("PUT", "/api/settings", {
       interface: name,
+      method: $("s-method").value,
       interval: parseInt($("s-interval").value, 10),
       ports: $("s-ports").value,
     });
