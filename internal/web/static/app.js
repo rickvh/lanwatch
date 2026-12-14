@@ -108,7 +108,7 @@ function renderTable(force) {
 
 function row(d) {
   const tr = el("tr", { className: d.present ? "present" : "absent" });
-  const desc = el("input", { value: d.description, maxLength: 100, placeholder: "add description…" });
+  const desc = el("input", { value: d.description, maxLength: 100 });
   desc.addEventListener("keydown", (e) => { if (e.key === "Enter") desc.blur(); });
   desc.addEventListener("change", async () => {
     try { await api("PUT", `/api/devices/${encodeURIComponent(d.mac)}/description`, { description: desc.value }); }
