@@ -27,7 +27,11 @@ func main() {
 		os.Exit(2)
 	}
 
-	st := store.New()
+	st, err := store.Open(cfg.DB)
+	if err != nil {
+		log.Fatalf("error: %v", err)
+	}
+	defer st.Close()
 	for name, d := range cfg.IfaceDescriptions {
 		st.SetInterfaceDescription(name, d)
 	}

@@ -27,6 +27,7 @@ type Config struct {
 	Interface          string // empty = auto-detect (default route)
 	Method             string // "mac" (own subnet, ARP) or "ip" (all subnets of all interfaces)
 	Listen             string
+	DB                 string            // SQLite database path
 	IfaceDescriptions  map[string]string // interface name -> description
 	DeviceDescriptions map[string]string // normalized MAC -> description
 }
@@ -59,6 +60,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		ports    stringList
 		iface    string
 		listen   string
+		dbPath   string
 		method   string
 		ifDesc   = kvList{}
 		devDesc  = kvList{}
@@ -72,6 +74,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	fs.StringVar(&method, "m", "mac", "scan method: mac (ARP on the interface's subnet) or ip (also probe the subnets of all interfaces)")
 	fs.StringVar(&method, "method", "mac", "same as -m")
 	fs.StringVar(&listen, "listen", ":8080", "web interface listen address")
+	fs.StringVar(&dbPath, "db", "lanwatch.db", "SQLite database file; stores settings, descriptions and device history (saved settings override -i/-p/-I/-m)")
 	fs.Var(ifDesc, "describe-interface", "interface description, e.g. eth1=\"VLAN 10\" (repeatable)")
 	fs.Var(devDesc, "describe-device", "device description, e.g. aa:bb:cc:dd:ee:ff=\"Printer\" (repeatable)")
 	fs.Usage = func() {
@@ -114,6 +117,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		Interface:          iface,
 		Method:             method,
 		Listen:             listen,
+		DB:                 dbPath,
 		IfaceDescriptions:  ifDesc,
 		DeviceDescriptions: devs,
 	}, nil

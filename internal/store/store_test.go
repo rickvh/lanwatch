@@ -133,3 +133,37 @@ func TestHostnameAndVendor(t *testing.T) {
 		t.Fatalf("hostname %q", d.Hostname)
 	}
 }
+
+func TestPersistence(t *testing.T) {
+	path := t.TempDir() + "/test.db"
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Unix(1000, 0)
+	s.Update("eth0", t1, []Host{{MAC: "aa:aa:aa:aa:aa:01", IP: "10.0.0.2", Hostname: "box", OpenPorts: []int{22}}, {IP: "10.0.1.5"}})
+	s.SetDeviceDescription("AA:AA:AA:AA:AA:01", "Printer")
+	s.SetInterfaceDescription("eth0", "VLAN 10")
+	s.SaveSetting("scan", "{}")
+	s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	devs := s.Devices("eth0")
+	if len(devs) != 2 {
+		t.Fatalf("got %d devices", len(devs))
+	}
+	d := find(t, devs, "aa:aa:aa:aa:aa:01")
+	if d.Description != "Printer" || d.Hostname != "box" || !d.FirstSeen.Equal(t1) || len(d.Ports) != 1 || !d.Ports[0].Open {
+		t.Fatalf("unexpected device %+v", d)
+	}
+	if s.InterfaceDescription("eth0") != "VLAN 10" || !s.LastScan("eth0").Equal(t1) {
+		t.Fatal("interface data not restored")
+	}
+	if v, ok := s.Setting("scan"); !ok || v != "{}" {
+		t.Fatal("setting not restored")
+	}
+}

@@ -8,7 +8,7 @@ Devices seen in the last scan are **green**; devices no longer seen are **grey**
 * Ports open in the last scan are green; ports seen earlier but not in the last scan are grey.
 * Each device shows its **vendor** (from the embedded IEEE registry, offline; locally administered/randomized MACs are labelled as such) and its **hostname** (reverse DNS, with mDNS as a fallback).
 * Method (`mac`: ARP sweep of the selected interface; `ip`: also probe all subnets of all interfaces over TCP, always from the selected interface; `-m` flag), interval, ports and interface are editable in the page. Interfaces and devices can get a description (e.g. `VLAN 10`).
-* State is kept in memory only: history and edited settings reset when LanWatch restarts.
+* Settings, descriptions and device history are stored in a SQLite database (`-db`, default `lanwatch.db`) and survive restarts. Once settings have been saved from the page they take precedence over `-i`, `-p`, `-I` and `-m`.
 
 ## Run (Docker, Linux host)
 
@@ -16,6 +16,7 @@ Devices seen in the last scan are **green**; devices no longer seen are **grey**
 docker build -t lanwatch .
 docker run -d --name lanwatch --restart unless-stopped \
   --network host --cap-drop ALL --cap-add NET_RAW \
+  -v lanwatch:/data \
   lanwatch -i 60 -p 22 -p 80,443 -p 8000-8100
 ```
 
@@ -41,6 +42,7 @@ sudo ./lanwatch -i 60 -p 22,80,443     # or: sudo setcap cap_net_raw+ep ./lanwat
 | `-i`, `--interval` | scan interval in seconds (default 60, minimum 5) |
 | `-p`, `--ports` | ports or ranges, e.g. `22,80,8000-8100`; repeatable; replaces the default list |
 | `-I`, `--interface` | interface to scan (default: the interface of the default route) |
+| `--db` | SQLite database file (default `lanwatch.db`; the Docker image uses `/data/lanwatch.db`, the `lanwatch` volume) |
 | `--listen` | web interface address (default `:8080`) |
 | `--describe-interface name=text` | description of an interface, repeatable (`--describe-interface eth1="VLAN 10"`) |
 | `--describe-device mac=text` | description of a device, repeatable |

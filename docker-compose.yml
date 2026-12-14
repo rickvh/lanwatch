@@ -7,3 +7,8 @@ services:
     cap_drop: [ALL]
     cap_add: [NET_RAW]      # raw sockets for the ARP sweep
     command: ["-i", "60", "-p", "22,80,443,445,3389,8080"]
+    volumes:
+      - lanwatch:/data      # SQLite database: settings, descriptions, device history
+
+volumes:
+  lanwatch:

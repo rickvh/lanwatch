@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -67,6 +68,11 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 			return nil, err
 		}
 	}
+	initial := Settings{Interval: cfg.Interval, Ports: cfg.Ports, Interface: name, Method: cfg.Method}
+	if saved, ok := loadSettings(st); ok {
+		initial = saved
+		name = saved.Interface
+	}
 	ifc, err := netinfo.Find(name)
 	if err != nil {
 		return nil, err
@@ -74,7 +80,7 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 	s := &Scanner{
 		store:    st,
 		Sweep:    ARPSweep,
-		settings: Settings{Interval: cfg.Interval, Ports: cfg.Ports, Interface: name, Method: cfg.Method},
+		settings: initial,
 		wake:     make(chan struct{}, 1),
 		summary:  netinfo.Summary{Interface: name, Subnet: ifc.Net.String(), IP: ifc.IP.String(), MAC: ifc.MAC.String(), DNS: []string{}},
 	}
@@ -130,6 +136,7 @@ func (s *Scanner) Apply(n Settings) error {
 		s.nextScan = s.lastEnd.Add(time.Duration(n.Interval) * time.Second)
 	}
 	s.mu.Unlock()
+	saveSettings(s.store, n)
 
 	select {
 	case s.wake <- struct{}{}:
@@ -294,4 +301,42 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 	}
 	s.store.Update(set.Interface, time.Now(), hosts)
 	return nil
+}
+
+const settingsKey = "scan"
+
+type savedSettings struct {
+	Interval  int      `json:"interval"`
+	Ports     []int    `json:"ports"`
+	Interface string   `json:"interface"`
+	Method    string   `json:"method"`
+	Exclude   []string `json:"exclude"`
+}
+
+func saveSettings(st *store.Store, n Settings) {
+	b, _ := json.Marshal(savedSettings(n))
+	st.SaveSetting(settingsKey, string(b))
+}
+
+// loadSettings returns previously saved settings if they are still usable
+// (the interface may have disappeared since).
+func loadSettings(st *store.Store) (Settings, bool) {
+	v, ok := st.Setting(settingsKey)
+	if !ok {
+		return Settings{}, false
+	}
+	var sv savedSettings
+	if err := json.Unmarshal([]byte(v), &sv); err != nil {
+		log.Printf("ignoring saved settings: %v", err)
+		return Settings{}, false
+	}
+	n := Settings(sv)
+	if n.Interval < config.MinInterval || len(n.Ports) == 0 || (n.Method != MethodMAC && n.Method != MethodIP) {
+		return Settings{}, false
+	}
+	if _, err := netinfo.Find(n.Interface); err != nil {
+		log.Printf("ignoring saved settings: %v", err)
+		return Settings{}, false
+	}
+	return n, true
 }

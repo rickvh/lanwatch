@@ -1,7 +1,8 @@
-// Package store keeps the in-memory device history for each scanned network.
+// Package store keeps the device history (in memory, optionally persisted to SQLite) for each scanned network.
 package store
 
 import (
+	"database/sql"
 	"net/netip"
 	"sort"
 	"strings"
@@ -67,6 +68,7 @@ type Store struct {
 	nets      map[string]*network
 	ifaceDesc map[string]string
 	devDesc   map[string]string // keyed by MAC, shared across interfaces
+	db        *sql.DB           // nil = in-memory only
 }
 
 func New() *Store {
@@ -83,11 +85,7 @@ func (s *Store) Update(iface string, at time.Time, hosts []Host) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	n := s.nets[iface]
-	if n == nil {
-		n = &network{devices: map[string]*device{}}
-		s.nets[iface] = n
-	}
+	n := s.net(iface)
 	for _, d := range n.devices {
 		d.present = false
 		for _, p := range d.ports {
@@ -121,6 +119,7 @@ func (s *Store) Update(iface string, at time.Time, hosts []Host) {
 		}
 	}
 	n.lastScan = at
+	s.persistScan(iface, n)
 }
 
 // LastScan returns the completion time of the last scan of iface (zero if none).
@@ -180,12 +179,15 @@ func lessIP(a, b string) bool {
 
 // SetDeviceDescription sets (or, if empty, clears) the description of a device.
 func (s *Store) SetDeviceDescription(mac, desc string) {
-	s.setDesc(s.devDesc, strings.ToLower(mac), desc)
+	mac = strings.ToLower(mac)
+	s.setDesc(s.devDesc, mac, desc)
+	s.persistDesc("device_desc", "mac", mac, desc)
 }
 
 // SetInterfaceDescription sets (or, if empty, clears) the description of an interface.
 func (s *Store) SetInterfaceDescription(name, desc string) {
 	s.setDesc(s.ifaceDesc, name, desc)
+	s.persistDesc("iface_desc", "name", name, desc)
 }
 
 // InterfaceDescription returns the description of an interface.
@@ -204,4 +206,8 @@ func (s *Store) setDesc(m map[string]string, key, desc string) {
 		return
 	}
 	m[key] = desc
+}
+
+func (s *Store) persistDesc(table, col, key, desc string) {
+	s.saveDesc(table, col, key, strings.TrimSpace(desc))
 }
