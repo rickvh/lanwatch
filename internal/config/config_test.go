@@ -40,13 +40,13 @@ func TestFormatPorts(t *testing.T) {
 
 func TestParseFlags(t *testing.T) {
 	cfg, err := Parse([]string{
-		"-i", "30", "-p", "22", "--ports", "80,8000-8001", "-I", "eth1",
+		"-p", "22", "--ports", "80,8000-8001", "-I", "eth1",
 		"--describe-interface", "eth1=VLAN 10", "--describe-device", "AA:BB:CC:DD:EE:FF=Printer",
 	}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Interval != 30 || cfg.Interface != "eth1" {
+	if cfg.Interface != "eth1" {
 		t.Fatalf("bad cfg %+v", cfg)
 	}
 	if !reflect.DeepEqual(cfg.Ports, []int{22, 80, 8000, 8001}) {
@@ -65,7 +65,7 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Interval != DefaultInterval || len(cfg.Ports) == 0 || cfg.Listen != ":8080" {
+	if len(cfg.Ports) == 0 || cfg.Listen != ":8080" {
 		t.Fatalf("bad defaults %+v", cfg)
 	}
 }

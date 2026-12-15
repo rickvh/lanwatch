@@ -53,3 +53,4 @@ input.netdesc { font: inherit; font-weight: normal; color: var(--muted); backgro
 input.netdesc:hover, input.netdesc:focus { border-color: var(--muted); color: inherit; }
 
 .ifacepick { display: flex; gap: 6px; align-items: baseline; }
+#scanstatus button { margin-left: 18px; }

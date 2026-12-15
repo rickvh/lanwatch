@@ -34,6 +34,7 @@ func Handler(sc *scan.Scanner, st *store.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("POST /api/scan", s.postScan)
 	mux.HandleFunc("PUT /api/interfaces/{name}/description", s.putInterfaceDescription)
 	mux.HandleFunc("PUT /api/devices/{mac}/description", s.putDeviceDescription)
 	sub, _ := fs.Sub(staticFS, "static")
@@ -49,7 +50,6 @@ type ifaceJSON struct {
 
 type stateJSON struct {
 	Settings struct {
-		Interval  int      `json:"interval"`
 		Ports     string   `json:"ports"`
 		Interface string   `json:"interface"`
 		Method    string   `json:"method"`
@@ -60,8 +60,6 @@ type stateJSON struct {
 	InterfaceDescription string             `json:"interfaceDescription"`
 	Scanning             bool               `json:"scanning"`
 	LastScan             *time.Time         `json:"lastScan"`
-	NextScan             *time.Time         `json:"nextScan"`
-	ServerTime           time.Time          `json:"serverTime"`
 	Error                string             `json:"error"`
 	Devices              []store.DeviceView `json:"devices"`
 }
@@ -69,7 +67,6 @@ type stateJSON struct {
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	st := s.sc.State()
 	var out stateJSON
-	out.Settings.Interval = st.Settings.Interval
 	out.Settings.Ports = config.FormatPorts(st.Settings.Ports)
 	out.Settings.Interface = st.Settings.Interface
 	out.Settings.Method = st.Settings.Method
@@ -80,14 +77,10 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	out.Summary = st.Summary
 	out.Scanning = st.Scanning
 	out.Error = st.Err
-	out.ServerTime = time.Now()
 	out.InterfaceDescription = s.st.InterfaceDescription(st.Settings.Interface)
 	out.Devices = s.st.Devices(st.Settings.Interface)
 	if t := s.st.LastScan(st.Settings.Interface); !t.IsZero() {
 		out.LastScan = &t
-	}
-	if !st.NextScan.IsZero() {
-		out.NextScan = &st.NextScan
 	}
 	out.Interfaces = []ifaceJSON{}
 	if list, err := netinfo.ListInterfaces(); err == nil {
@@ -102,7 +95,6 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Interval  int      `json:"interval"`
 		Ports     string   `json:"ports"`
 		Interface string   `json:"interface"`
 		Method    string   `json:"method"`
@@ -116,11 +108,19 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.sc.Apply(scan.Settings{Interval: in.Interval, Ports: ports, Interface: in.Interface, Method: in.Method, Exclude: in.Exclude}); err != nil {
+	if err := s.sc.Apply(scan.Settings{Ports: ports, Interface: in.Interface, Method: in.Method, Exclude: in.Exclude}); err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) postScan(w http.ResponseWriter, r *http.Request) {
+	if err := s.sc.Scan(); err != nil {
+		httpError(w, http.StatusConflict, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (s *server) putInterfaceDescription(w http.ResponseWriter, r *http.Request) {

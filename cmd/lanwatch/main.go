@@ -57,7 +57,7 @@ func main() {
 	}()
 
 	s := sc.State()
-	log.Printf("lanwatch: scanning %s every %ds, web interface on %s", s.Settings.Interface, s.Settings.Interval, cfg.Listen)
+	log.Printf("lanwatch: interface %s, scans are started manually, web interface on %s", s.Settings.Interface, cfg.Listen)
 	log.Printf("warning: the web interface has no authentication; anyone who can reach %s can change settings", cfg.Listen)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("error: %v", err)

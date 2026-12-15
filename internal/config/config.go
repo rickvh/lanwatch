@@ -14,15 +14,10 @@ import (
 const (
 	// DefaultPorts is used when no -p flag is given.
 	DefaultPorts = "21,22,23,25,53,80,110,139,143,443,445,3389,5900,8080"
-	// DefaultInterval is the default scan interval in seconds.
-	DefaultInterval = 60
-	// MinInterval is the smallest accepted scan interval in seconds.
-	MinInterval = 5
 )
 
 // Config is the result of parsing the command line.
 type Config struct {
-	Interval           int
 	Ports              []int
 	Interface          string // empty = auto-detect (default route)
 	Method             string // "mac" (own subnet, ARP) or "ip" (all subnets of all interfaces)
@@ -56,17 +51,14 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	fs.SetOutput(out)
 
 	var (
-		interval int
-		ports    stringList
-		iface    string
-		listen   string
-		dbPath   string
-		method   string
-		ifDesc   = kvList{}
-		devDesc  = kvList{}
+		ports   stringList
+		iface   string
+		listen  string
+		dbPath  string
+		method  string
+		ifDesc  = kvList{}
+		devDesc = kvList{}
 	)
-	fs.IntVar(&interval, "i", DefaultInterval, "scan interval in seconds")
-	fs.IntVar(&interval, "interval", DefaultInterval, "scan interval in seconds")
 	fs.Var(&ports, "p", "ports or port ranges to scan, e.g. 22,80,8000-8100 (repeatable; replaces the defaults)")
 	fs.Var(&ports, "ports", "same as -p")
 	fs.StringVar(&iface, "I", "", "network interface to scan (default: interface of the default route)")
@@ -87,9 +79,6 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	}
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	if interval < MinInterval {
-		return nil, fmt.Errorf("interval must be at least %d seconds", MinInterval)
 	}
 	if method != "mac" && method != "ip" {
 		return nil, fmt.Errorf("method must be \"mac\" or \"ip\"")
@@ -112,7 +101,6 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	}
 
 	return &Config{
-		Interval:           interval,
 		Ports:              parsed,
 		Interface:          iface,
 		Method:             method,

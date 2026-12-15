@@ -2,7 +2,6 @@
 
 const $ = (id) => document.getElementById(id);
 let state = null;
-let clockOffset = 0; // server time - client time, ms
 let sortKey = "ip", sortDir = 1;
 let settingsDirty = false;
 
@@ -96,7 +95,6 @@ function renderSettings() {
   if (settingsDirty) return; // do not clobber what the user is typing
   $("s-method").value = state.settings.method || "mac";
   renderInclude();
-  $("s-interval").value = state.settings.interval;
   $("s-ports").value = state.settings.ports;
 }
 
@@ -169,11 +167,8 @@ function showError(msg) {
 
 function renderTimer() {
   if (!state) return;
-  $("lastscan").textContent = state.lastScan ? fmt(state.lastScan) : "no completed scan yet";
-  if (state.scanning) { $("nextscan").textContent = "scanning…"; return; }
-  if (!state.nextScan) { $("nextscan").textContent = "–"; return; }
-  const secs = Math.max(0, Math.ceil((Date.parse(state.nextScan) - (Date.now() + clockOffset)) / 1000));
-  $("nextscan").textContent = secs > 0 ? `in ${secs}s` : "starting…";
+  $("lastscan").textContent = state.scanning ? "scanning…" : state.lastScan ? fmt(state.lastScan) : "no completed scan yet";
+  $("scan").disabled = state.scanning;
 }
 
 // ---- data flow ----
@@ -182,7 +177,6 @@ async function refresh() {
     const r = await fetch("/api/state", { cache: "no-store" });
     if (!r.ok) throw new Error(r.statusText);
     state = await r.json();
-    clockOffset = Date.parse(state.serverTime) - Date.now();
     showError(state.error ? "Last scan failed: " + state.error : "");
     renderSummary();
     renderIface();
@@ -194,6 +188,15 @@ async function refresh() {
   }
 }
 
+$("scan").addEventListener("click", async () => {
+  $("scan").disabled = true;
+  try {
+    await api("POST", "/api/scan");
+  } catch (e) {
+    showError(e.message);
+  }
+  await refresh();
+});
 $("settings").addEventListener("input", () => { settingsDirty = true; });
 $("s-method").addEventListener("change", () => { $("s-include").disabled = $("s-method").value !== "ip"; });
 $("s-iface").addEventListener("change", async () => {
@@ -203,7 +206,6 @@ $("s-iface").addEventListener("change", async () => {
       interface: $("s-iface").value,
       method: s.method || "mac",
       exclude: s.exclude || [],
-      interval: s.interval,
       ports: s.ports,
     });
     settingsDirty = false;
@@ -233,7 +235,6 @@ $("settings").addEventListener("submit", async (ev) => {
       interface: state.settings.interface,
       method: $("s-method").value,
       exclude: [...$("s-include-list").querySelectorAll("input:not(:checked)")].map((c) => c.value),
-      interval: parseInt($("s-interval").value, 10),
       ports: $("s-ports").value,
     });
     settingsDirty = false;
@@ -247,4 +248,3 @@ $("settings").addEventListener("submit", async (ev) => {
 
 refresh();
 setInterval(refresh, 3000);
-setInterval(renderTimer, 500);

@@ -14,7 +14,7 @@
   </label>
   <div id="scanstatus">
     <span>Last scan: <b id="lastscan">–</b></span>
-    <span>Next scan: <b id="nextscan">–</b></span>
+    <button id="scan" type="button">Scan now</button>
   </div>
 </header>
 
@@ -37,9 +37,6 @@
       <legend>Interfaces to include (IP method)</legend>
       <div id="s-include-list"></div>
     </fieldset>
-    <label>Scan interval (seconds)
-      <input id="s-interval" type="number" min="5" step="1">
-    </label>
     <label>Ports
       <input id="s-ports" placeholder="22,80,443,8000-8100">
     </label>

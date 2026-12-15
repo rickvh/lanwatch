@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -16,7 +17,6 @@ import (
 
 // Settings are the runtime-editable scan settings.
 type Settings struct {
-	Interval  int // seconds
 	Ports     []int
 	Interface string
 	Method    string   // MethodMAC or MethodIP
@@ -36,8 +36,7 @@ const (
 type State struct {
 	Settings Settings
 	Scanning bool
-	NextScan time.Time // zero while a scan is running
-	Err      string    // error of the last scan attempt, if any
+	Err      string // error of the last scan attempt, if any
 	Summary  netinfo.Summary
 }
 
@@ -52,11 +51,9 @@ type Scanner struct {
 	settings Settings
 	scanning bool
 	cancel   context.CancelFunc
-	lastEnd  time.Time
-	nextScan time.Time
 	lastErr  string
 	summary  netinfo.Summary
-	wake     chan struct{}
+	trigger  chan struct{}
 }
 
 // New creates a scanner. An empty cfg.Interface selects the default-route interface.
@@ -68,7 +65,7 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 			return nil, err
 		}
 	}
-	initial := Settings{Interval: cfg.Interval, Ports: cfg.Ports, Interface: name, Method: cfg.Method}
+	initial := Settings{Ports: cfg.Ports, Interface: name, Method: cfg.Method}
 	if saved, ok := loadSettings(st); ok {
 		initial = saved
 		name = saved.Interface
@@ -81,7 +78,7 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 		store:    st,
 		Sweep:    ARPSweep,
 		settings: initial,
-		wake:     make(chan struct{}, 1),
+		trigger:  make(chan struct{}, 1),
 		summary:  netinfo.Summary{Interface: name, Subnet: ifc.Net.String(), IP: ifc.IP.String(), MAC: ifc.MAC.String(), DNS: []string{}},
 	}
 	return s, nil
@@ -94,19 +91,13 @@ func (s *Scanner) State() State {
 	st := State{Settings: s.settings, Scanning: s.scanning, Err: s.lastErr, Summary: s.summary}
 	st.Settings.Ports = append([]int(nil), s.settings.Ports...)
 	st.Settings.Exclude = append([]string(nil), s.settings.Exclude...)
-	if !s.scanning {
-		st.NextScan = s.nextScan
-	}
 	return st
 }
 
-// Apply validates and applies new settings. Switching interface cancels the
-// running scan and starts a new one immediately; a new interval re-arms the
-// timer; new ports are used from the next scan on.
+// Apply validates and applies new settings. Switching interface cancels a
+// running scan; it never starts one (scans are manual, see Scan). New ports are
+// used from the next scan on.
 func (s *Scanner) Apply(n Settings) error {
-	if n.Interval < config.MinInterval {
-		return fmt.Errorf("interval must be at least %d seconds", config.MinInterval)
-	}
 	if len(n.Ports) == 0 {
 		return fmt.Errorf("at least one port is required")
 	}
@@ -116,33 +107,58 @@ func (s *Scanner) Apply(n Settings) error {
 	if n.Method != MethodMAC && n.Method != MethodIP {
 		return fmt.Errorf("unknown scan method %q", n.Method)
 	}
-	if _, err := netinfo.Find(n.Interface); err != nil {
+	ifc, err := netinfo.Find(n.Interface)
+	if err != nil {
 		return err
 	}
 
 	s.mu.Lock()
 	old := s.settings
 	s.settings = n
-	switch {
-	case n.Interface != old.Interface || n.Method != old.Method || (n.Method == MethodIP && !sameSet(n.Exclude, old.Exclude)):
-		s.nextScan = time.Now()
-		if n.Interface != old.Interface {
-			s.summary = netinfo.Summary{Interface: n.Interface, DNS: []string{}}
-		}
+	switched := n.Interface != old.Interface
+	if switched {
+		s.summary = netinfo.Summary{Interface: n.Interface, DNS: []string{}}
 		if s.cancel != nil {
 			s.cancel()
 		}
-	case n.Interval != old.Interval && !s.scanning:
-		s.nextScan = s.lastEnd.Add(time.Duration(n.Interval) * time.Second)
 	}
 	s.mu.Unlock()
 	saveSettings(s.store, n)
 
+	if switched {
+		go s.refreshSummary(ifc)
+	}
+	return nil
+}
+
+// ErrBusy is returned by Scan while a scan is already running.
+var ErrBusy = errors.New("a scan is already running")
+
+// Scan requests a scan with the current settings. It returns at once; the
+// scan runs in the background (see State().Scanning).
+func (s *Scanner) Scan() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scanning {
+		return ErrBusy
+	}
+	s.scanning = true
+	s.lastErr = ""
 	select {
-	case s.wake <- struct{}{}:
+	case s.trigger <- struct{}{}:
 	default:
 	}
 	return nil
+}
+
+// refreshSummary updates the network summary (the internet check can be slow).
+func (s *Scanner) refreshSummary(ifc netinfo.Iface) {
+	sum := netinfo.Describe(ifc)
+	s.mu.Lock()
+	if s.settings.Interface == sum.Interface {
+		s.summary = sum
+	}
+	s.mu.Unlock()
 }
 
 func sameSet(a, b []string) bool {
@@ -160,30 +176,20 @@ func sameSet(a, b []string) bool {
 	return n == len(m)
 }
 
-// Run scans until ctx is cancelled.
+// Run performs the scans requested through Scan until ctx is cancelled.
 func (s *Scanner) Run(ctx context.Context) {
+	s.mu.Lock()
+	name := s.settings.Interface
+	s.mu.Unlock()
+	if ifc, err := netinfo.Find(name); err == nil {
+		go s.refreshSummary(ifc)
+	}
 	for {
-		s.cycle(ctx)
-
-		for {
-			s.mu.Lock()
-			wait := time.Until(s.nextScan)
-			s.mu.Unlock()
-			if wait <= 0 {
-				break
-			}
-			t := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-s.wake:
-				t.Stop()
-			case <-t.C:
-			}
-		}
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return
+		case <-s.trigger:
+			s.cycle(ctx)
 		}
 	}
 }
@@ -204,18 +210,14 @@ func (s *Scanner) cycle(ctx context.Context) {
 	defer s.mu.Unlock()
 	s.scanning = false
 	s.cancel = nil
-	s.lastEnd = time.Now()
 	switch {
-	case err != nil && ctx.Err() == nil && scanCtx.Err() != nil:
-		// cancelled because the interface was switched: restart at once
-		s.nextScan = time.Now()
+	case err != nil && scanCtx.Err() != nil:
+		// cancelled (interface switched or shutdown): not an error
 	case err != nil:
 		log.Printf("scan of %s failed: %v", set.Interface, err)
 		s.lastErr = err.Error()
-		s.nextScan = time.Now().Add(time.Duration(s.settings.Interval) * time.Second)
 	default:
 		s.lastErr = ""
-		s.nextScan = time.Now().Add(time.Duration(s.settings.Interval) * time.Second)
 	}
 }
 
@@ -225,15 +227,7 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 		return err
 	}
 
-	// Refresh the network summary alongside the scan (the internet check can be slow).
-	go func() {
-		sum := netinfo.Describe(ifc)
-		s.mu.Lock()
-		if s.settings.Interface == sum.Interface {
-			s.summary = sum
-		}
-		s.mu.Unlock()
-	}()
+	go s.refreshSummary(ifc) // keep the network summary current
 
 	neighbors, err := s.Sweep(ctx, ifc)
 	if err != nil {
@@ -306,7 +300,6 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 const settingsKey = "scan"
 
 type savedSettings struct {
-	Interval  int      `json:"interval"`
 	Ports     []int    `json:"ports"`
 	Interface string   `json:"interface"`
 	Method    string   `json:"method"`
@@ -331,7 +324,7 @@ func loadSettings(st *store.Store) (Settings, bool) {
 		return Settings{}, false
 	}
 	n := Settings(sv)
-	if n.Interval < config.MinInterval || len(n.Ports) == 0 || (n.Method != MethodMAC && n.Method != MethodIP) {
+	if len(n.Ports) == 0 || (n.Method != MethodMAC && n.Method != MethodIP) {
 		return Settings{}, false
 	}
 	if _, err := netinfo.Find(n.Interface); err != nil {
