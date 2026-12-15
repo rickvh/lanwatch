@@ -41,10 +41,31 @@ sudo ./lanwatch -p 22,80,443     # or: sudo setcap cap_net_raw+ep ./lanwatch
 |------|-------------|
 | `-p`, `--ports` | ports or ranges, e.g. `22,80,8000-8100`; repeatable; replaces the default list |
 | `-I`, `--interface` | interface to scan (default: the interface of the default route) |
+| `-u`, `--udp-ports` | UDP ports to probe (default `53,123,161`; empty = none) |
 | `--db` | SQLite database file (default `lanwatch.db`; the Docker image uses `/data/lanwatch.db`, the `lanwatch` volume) |
 | `--listen` | web interface address (default `:8080`) |
 | `--describe-interface name=text` | description of an interface, repeatable (`--describe-interface eth1="VLAN 10"`) |
 | `--describe-device mac=text` | description of a device, repeatable |
+
+## Policy checks (firewall / VLAN verification)
+
+LanWatch can verify that firewalls and VLANs are configured as intended. Connect it to every VLAN with a separate
+interface, select an interface in the header (the *source*), define rules for it and press **Scan now**.
+
+* **Rules** are per source interface: `allow` or `deny`, a destination (`any`, an IP or a CIDR), a protocol
+  (`any`, `tcp`, `udp`, `icmp`) and optional ports. The first matching rule decides, so put exceptions (allow) above
+  broader deny rules. Empty ports means: check the configured scan ports.
+* **Probes** per host: TCP connect, UDP datagram (DNS, NTP and SNMP get a real request) and ICMP echo. Each result is
+  *open* (answered), *closed* (actively refused) or *filtered* (no answer: dropped by a firewall, or the host is down).
+  Ports named in rules are added to the scan automatically (max. 1024 per rule).
+* **Verdict** after each scan, re-evaluated immediately when rules change:
+  *violation* (reachable although denied), *blocked* (not reachable although explicitly allowed),
+  *unclassified* (reachable, no rule covers it). Each rule shows pass / fail / not tested.
+* To test other VLANs from the selected interface use the **IP** method; the MAC method only sees the interface's own
+  subnet (and only hosts that answer ARP).
+* Limits: UDP silence is ambiguous (closed firewall or an ignored request), so it is never counted as *blocked*;
+  ICMP needs `NET_RAW` (already required for ARP); a host that does not exist cannot be told apart from one that is
+  dropped.
 
 ## Notes and limits
 

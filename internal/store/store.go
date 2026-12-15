@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lanwatch/internal/oui"
+	"lanwatch/internal/policy"
 )
 
 // Host is one device found by a scan.
@@ -69,6 +70,10 @@ type Store struct {
 	ifaceDesc map[string]string
 	devDesc   map[string]string // keyed by MAC, shared across interfaces
 	db        *sql.DB           // nil = in-memory only
+
+	rules      []policy.Rule // all sources, in evaluation order
+	lastRuleID int64
+	probes     map[string]policy.ScanData // per interface: results of the last scan
 }
 
 func New() *Store {
@@ -76,6 +81,7 @@ func New() *Store {
 		nets:      map[string]*network{},
 		ifaceDesc: map[string]string{},
 		devDesc:   map[string]string{},
+		probes:    map[string]policy.ScanData{},
 	}
 }
 

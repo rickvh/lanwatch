@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 
 	"lanwatch/internal/config"
 	"lanwatch/internal/netinfo"
+	"lanwatch/internal/policy"
 	"lanwatch/internal/scan"
 	"lanwatch/internal/store"
 )
@@ -35,6 +37,10 @@ func Handler(sc *scan.Scanner, st *store.Store) http.Handler {
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("POST /api/scan", s.postScan)
+	mux.HandleFunc("POST /api/rules", s.addRule)
+	mux.HandleFunc("PUT /api/rules/{id}", s.updateRule)
+	mux.HandleFunc("DELETE /api/rules/{id}", s.deleteRule)
+	mux.HandleFunc("POST /api/rules/{id}/move", s.moveRule)
 	mux.HandleFunc("PUT /api/interfaces/{name}/description", s.putInterfaceDescription)
 	mux.HandleFunc("PUT /api/devices/{mac}/description", s.putDeviceDescription)
 	sub, _ := fs.Sub(staticFS, "static")
@@ -51,6 +57,7 @@ type ifaceJSON struct {
 type stateJSON struct {
 	Settings struct {
 		Ports     string   `json:"ports"`
+		UDPPorts  string   `json:"udpPorts"`
 		Interface string   `json:"interface"`
 		Method    string   `json:"method"`
 		Exclude   []string `json:"exclude"`
@@ -62,12 +69,23 @@ type stateJSON struct {
 	LastScan             *time.Time         `json:"lastScan"`
 	Error                string             `json:"error"`
 	Devices              []store.DeviceView `json:"devices"`
+	Policy               policyJSON         `json:"policy"`
+}
+
+// policyJSON is the rules of the selected interface and the last scan checked against them.
+type policyJSON struct {
+	Rules     []policy.Rule `json:"rules"`
+	Report    policy.Report `json:"report"`
+	HasData   bool          `json:"hasData"`
+	ScannedAt *time.Time    `json:"scannedAt"`
+	ICMP      bool          `json:"icmp"`
 }
 
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	st := s.sc.State()
 	var out stateJSON
 	out.Settings.Ports = config.FormatPorts(st.Settings.Ports)
+	out.Settings.UDPPorts = config.FormatPorts(st.Settings.UDPPorts)
 	out.Settings.Interface = st.Settings.Interface
 	out.Settings.Method = st.Settings.Method
 	out.Settings.Exclude = st.Settings.Exclude
@@ -82,6 +100,14 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	if t := s.st.LastScan(st.Settings.Interface); !t.IsZero() {
 		out.LastScan = &t
 	}
+	out.Policy.Rules = s.st.Rules(st.Settings.Interface)
+	data, ok := s.st.ScanData(st.Settings.Interface)
+	out.Policy.HasData = ok
+	out.Policy.ICMP = data.ICMP
+	if ok {
+		out.Policy.ScannedAt = &data.At
+	}
+	out.Policy.Report = policy.Evaluate(out.Policy.Rules, data)
 	out.Interfaces = []ifaceJSON{}
 	if list, err := netinfo.ListInterfaces(); err == nil {
 		for _, i := range list {
@@ -96,6 +122,7 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Ports     string   `json:"ports"`
+		UDPPorts  string   `json:"udpPorts"`
 		Interface string   `json:"interface"`
 		Method    string   `json:"method"`
 		Exclude   []string `json:"exclude"`
@@ -108,7 +135,12 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.sc.Apply(scan.Settings{Ports: ports, Interface: in.Interface, Method: in.Method, Exclude: in.Exclude}); err != nil {
+	udp, err := config.ParseOptionalPorts(in.UDPPorts)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.sc.Apply(scan.Settings{Ports: ports, UDPPorts: udp, Interface: in.Interface, Method: in.Method, Exclude: in.Exclude}); err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -179,4 +211,75 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
+}
+
+func (s *server) addRule(w http.ResponseWriter, r *http.Request) {
+	var in policy.Rule
+	if !decode(w, r, &in) {
+		return
+	}
+	rule, err := s.st.AddRule(in)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, rule)
+}
+
+func (s *server) updateRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := ruleID(w, r)
+	if !ok {
+		return
+	}
+	var in policy.Rule
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := s.st.UpdateRule(id, in); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) deleteRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := ruleID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteRule(id); err != nil {
+		httpError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) moveRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := ruleID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Direction string `json:"direction"` // up or down
+	}
+	if !decode(w, r, &in) || (in.Direction != "up" && in.Direction != "down") {
+		if in.Direction != "up" && in.Direction != "down" {
+			httpError(w, http.StatusBadRequest, "direction must be up or down")
+		}
+		return
+	}
+	if err := s.st.MoveRule(id, in.Direction == "up"); err != nil {
+		httpError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func ruleID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "invalid rule id")
+		return 0, false
+	}
+	return id, true
 }

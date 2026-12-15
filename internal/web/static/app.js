@@ -96,6 +96,7 @@ function renderSettings() {
   $("s-method").value = state.settings.method || "mac";
   renderInclude();
   $("s-ports").value = state.settings.ports;
+  $("s-udp").value = state.settings.udpPorts;
 }
 
 function renderInclude() {
@@ -165,6 +166,83 @@ function showError(msg) {
   $("error").textContent = msg ? msg : "";
 }
 
+// ---- policy ----
+const VERDICT = {
+  violation: "Violation – reachable but denied",
+  blocked: "Blocked – allowed but not reachable",
+  unclassified: "Unclassified – reachable, no rule",
+};
+
+function describeProbe(proto, port) {
+  return proto === "icmp" ? "ping" : `${proto}/${port}`;
+}
+const STATE_TEXT = { open: "open / answered", closed: "closed (refused)", filtered: "filtered (no answer)" };
+
+function renderPolicy() {
+  const p = state.policy, rep = p.report;
+  const badge = $("policy-badge");
+  if (!p.hasData) {
+    badge.textContent = "no scan yet"; badge.className = "badge";
+  } else if (rep.violations + rep.blocked > 0) {
+    badge.textContent = `${rep.violations} violation(s), ${rep.blocked} blocked`; badge.className = "badge bad";
+  } else if (p.rules.length === 0) {
+    badge.textContent = "no rules"; badge.className = "badge";
+  } else {
+    badge.textContent = "compliant"; badge.className = "badge good";
+  }
+  $("policy-note").textContent = p.hasData
+    ? `checked against the scan of ${fmt(p.scannedAt)}` + (p.icmp ? "" : " – ping not available (needs NET_RAW), ICMP not tested")
+    : "";
+
+  const num = new Map(p.rules.map((r, i) => [r.id, i + 1]));
+  const body = document.querySelector("#rules tbody");
+  body.replaceChildren(...p.rules.map((r, i) => {
+    const res = rep.rules[i] || { status: "untested", checks: 0, failures: 0 };
+    const act = (label, title, fn, disabled) => {
+      const b = el("button", { type: "button", textContent: label, title, className: "small", disabled });
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const status = el("td", { className: "st-" + res.status,
+      textContent: res.status === "untested" ? "not tested" : res.status === "pass" ? `pass (${res.checks})` : `FAIL (${res.failures}/${res.checks})`,
+      title: res.status === "untested" ? "No probe covered this rule. Scan again after adding rules or ports, and include the destination's subnet (IP method)." : "" });
+    return el("tr", {},
+      el("td", { textContent: String(i + 1) }),
+      el("td", { className: "act-" + r.action, textContent: r.action }),
+      el("td", { className: "mono", textContent: r.dest }),
+      el("td", { textContent: r.proto }),
+      el("td", { className: "mono", textContent: r.ports || "any" }),
+      el("td", { textContent: r.comment }),
+      status,
+      el("td", { className: "rowact" },
+        act("↑", "Move up", () => ruleCall("POST", `/api/rules/${r.id}/move`, { direction: "up" }), i === 0),
+        act("↓", "Move down", () => ruleCall("POST", `/api/rules/${r.id}/move`, { direction: "down" }), i === p.rules.length - 1),
+        act("✕", "Delete rule", () => ruleCall("DELETE", `/api/rules/${r.id}`))));
+  }));
+
+  const names = new Map(state.devices.map((d) => [d.ip, d.hostname]));
+  const fbody = document.querySelector("#findings tbody");
+  fbody.replaceChildren(...rep.findings.map((f) =>
+    el("tr", { className: "f-" + f.verdict },
+      el("td", { textContent: VERDICT[f.verdict] }),
+      el("td", { className: "mono", textContent: f.ip + (names.get(f.ip) ? ` (${names.get(f.ip)})` : "") }),
+      el("td", { className: "mono", textContent: describeProbe(f.proto, f.port) }),
+      el("td", { textContent: STATE_TEXT[f.state] || f.state }),
+      el("td", { textContent: num.has(f.ruleId) ? "#" + num.get(f.ruleId) : "–" }))));
+  const none = $("no-findings");
+  none.hidden = rep.findings.length > 0 || !p.hasData;
+  none.textContent = "No findings: every probe matched what the rules expect.";
+}
+
+async function ruleCall(method, url, body) {
+  try {
+    await api(method, url, body);
+    await refresh();
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
 function renderTimer() {
   if (!state) return;
   $("lastscan").textContent = state.scanning ? "scanning…" : state.lastScan ? fmt(state.lastScan) : "no completed scan yet";
@@ -181,6 +259,7 @@ async function refresh() {
     renderSummary();
     renderIface();
     renderSettings();
+    renderPolicy();
     renderTable(false);
     renderTimer();
   } catch (e) {
@@ -188,6 +267,24 @@ async function refresh() {
   }
 }
 
+$("rule-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("POST", "/api/rules", {
+      source: state.settings.interface,
+      action: $("r-action").value,
+      dest: $("r-dest").value,
+      proto: $("r-proto").value,
+      ports: $("r-ports").value,
+      comment: $("r-comment").value,
+    });
+    for (const id of ["r-dest", "r-ports", "r-comment"]) $(id).value = "";
+    showError("");
+    await refresh();
+  } catch (e) {
+    showError(e.message);
+  }
+});
 $("scan").addEventListener("click", async () => {
   $("scan").disabled = true;
   try {
@@ -207,6 +304,7 @@ $("s-iface").addEventListener("change", async () => {
       method: s.method || "mac",
       exclude: s.exclude || [],
       ports: s.ports,
+      udpPorts: s.udpPorts,
     });
     settingsDirty = false;
     await refresh();
@@ -236,6 +334,7 @@ $("settings").addEventListener("submit", async (ev) => {
       method: $("s-method").value,
       exclude: [...$("s-include-list").querySelectorAll("input:not(:checked)")].map((c) => c.value),
       ports: $("s-ports").value,
+      udpPorts: $("s-udp").value,
     });
     settingsDirty = false;
     $("saved").textContent = "saved";

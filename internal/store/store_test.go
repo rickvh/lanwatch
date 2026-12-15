@@ -1,6 +1,7 @@
 package store
 
 import (
+	"lanwatch/internal/policy"
 	"testing"
 	"time"
 )
@@ -165,5 +166,39 @@ func TestPersistence(t *testing.T) {
 	}
 	if v, ok := s.Setting("scan"); !ok || v != "{}" {
 		t.Fatal("setting not restored")
+	}
+}
+
+func TestRulesPersist(t *testing.T) {
+	path := t.TempDir() + "/rules.db"
+	s, _ := Open(path)
+	a, err := s.AddRule(policy.Rule{Source: "eth1", Dest: "10.0.1.0/24", Action: "deny"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.AddRule(policy.Rule{Source: "eth1", Dest: "10.0.1.1", Proto: "icmp", Action: "allow"})
+	s.AddRule(policy.Rule{Source: "eth2", Action: "deny"})
+	if _, err := s.AddRule(policy.Rule{Source: "eth1", Action: "nope"}); err == nil {
+		t.Fatal("invalid rule accepted")
+	}
+	s.MoveRule(b.ID, true) // allow before deny
+	s.SetScanData("eth1", policy.ScanData{Targets: []string{"10.0.1.1"}, ICMP: true})
+	s.Close()
+
+	s, _ = Open(path)
+	defer s.Close()
+	r := s.Rules("eth1")
+	if len(r) != 2 || r[0].ID != b.ID || r[1].ID != a.ID || len(s.Rules("eth2")) != 1 {
+		t.Fatalf("rules %+v", r)
+	}
+	if d, ok := s.ScanData("eth1"); !ok || !d.ICMP || len(d.Targets) != 1 {
+		t.Fatalf("scan data %+v", d)
+	}
+	if err := s.DeleteRule(a.ID); err != nil || len(s.Rules("eth1")) != 1 {
+		t.Fatal("delete failed")
+	}
+	c, _ := s.AddRule(policy.Rule{Source: "eth1", Action: "deny"})
+	if c.ID <= b.ID {
+		t.Fatalf("ids must keep increasing: %d", c.ID)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net"
 	"testing"
+
+	"lanwatch/internal/policy"
 )
 
 func TestARPRoundTrip(t *testing.T) {
@@ -71,10 +73,50 @@ func TestScanPorts(t *testing.T) {
 	closed := l2.Addr().(*net.TCPAddr).Port
 	l2.Close()
 
-	res := ScanPorts(context.Background(), []string{"127.0.0.1"}, []int{open, closed})
-	got := res["127.0.0.1"]
-	if len(got) != 1 || got[0] != open {
+	res, _ := prober{}.probeAll(context.Background(), []string{"127.0.0.1"}, []int{open, closed}, nil, false)
+	h := res["127.0.0.1"]
+	if h == nil || !h.Alive() {
+		t.Fatal("host should be alive")
+	}
+	if got := h.OpenTCP(); len(got) != 1 || got[0] != open {
 		t.Fatalf("got %v want [%d]", got, open)
+	}
+	state := map[int]string{}
+	for _, r := range h.Results {
+		state[r.Port] = r.State
+	}
+	if state[open] != policy.Open || state[closed] != policy.Closed {
+		t.Fatalf("states %v", state)
+	}
+}
+
+func TestProbeUDP(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			pc.WriteTo(buf[:n], from) // echo
+		}
+	}()
+	open := pc.LocalAddr().(*net.UDPAddr).Port
+	pc2, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	closed := pc2.LocalAddr().(*net.UDPAddr).Port
+	pc2.Close()
+
+	ctx := context.Background()
+	if got := (prober{}).probeUDP(ctx, "127.0.0.1", open); got != policy.Open {
+		t.Fatalf("open port: %s", got)
+	}
+	if got := (prober{}).probeUDP(ctx, "127.0.0.1", closed); got != policy.Closed {
+		t.Fatalf("closed port: %s", got)
 	}
 }
 

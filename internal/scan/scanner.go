@@ -6,18 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
+	"sort"
 	"sync"
 	"time"
 
 	"lanwatch/internal/config"
 	"lanwatch/internal/netinfo"
+	"lanwatch/internal/policy"
 	"lanwatch/internal/store"
 )
 
 // Settings are the runtime-editable scan settings.
 type Settings struct {
 	Ports     []int
+	UDPPorts  []int // may be empty
 	Interface string
 	Method    string   // MethodMAC or MethodIP
 	Exclude   []string // interfaces left out of an IP scan (the selected one is always scanned)
@@ -65,7 +67,7 @@ func New(cfg *config.Config, st *store.Store) (*Scanner, error) {
 			return nil, err
 		}
 	}
-	initial := Settings{Ports: cfg.Ports, Interface: name, Method: cfg.Method}
+	initial := Settings{Ports: cfg.Ports, UDPPorts: cfg.UDPPorts, Interface: name, Method: cfg.Method}
 	if saved, ok := loadSettings(st); ok {
 		initial = saved
 		name = saved.Interface
@@ -90,6 +92,7 @@ func (s *Scanner) State() State {
 	defer s.mu.Unlock()
 	st := State{Settings: s.settings, Scanning: s.scanning, Err: s.lastErr, Summary: s.summary}
 	st.Settings.Ports = append([]int(nil), s.settings.Ports...)
+	st.Settings.UDPPorts = append([]int(nil), s.settings.UDPPorts...)
 	st.Settings.Exclude = append([]string(nil), s.settings.Exclude...)
 	return st
 }
@@ -234,73 +237,109 @@ func (s *Scanner) scanOnce(ctx context.Context, set Settings) error {
 		return err
 	}
 	var (
-		dialer  *net.Dialer // nil = default
-		targets []string    // extra addresses (other subnets) to discover by TCP probing
+		pr      = prober{}
+		targets []string // extra addresses (other subnets) to discover by probing
 	)
 	if set.Method == MethodIP {
 		all, err := netinfo.ListInterfaces()
 		if err != nil {
 			return err
 		}
-		dialer = dialerFrom(ifc)
+		pr = prober{ifc: &ifc}
 		targets = ipTargets(ifc, all, set.Exclude)
 	}
-	if dialer == nil {
-		dialer = &net.Dialer{Timeout: portDialTimeout}
+
+	// Ports named by this interface's policy rules are probed as well.
+	tcp, udp := set.Ports, set.UDPPorts
+	for _, r := range s.store.Rules(set.Interface) {
+		switch r.Proto {
+		case policy.TCP:
+			tcp = mergePorts(tcp, r.PortList())
+		case policy.UDP:
+			udp = mergePorts(udp, r.PortList())
+		case policy.Any:
+			tcp = mergePorts(tcp, r.PortList())
+			udp = mergePorts(udp, r.PortList())
+		}
 	}
 
 	log.Printf("scan of %s (%s method): %d host(s) found by ARP, %d extra address(es) to probe", set.Interface, set.Method, len(neighbors), len(targets))
 
-	// Hosts in other subnets have no MAC we can see: they count as found when
-	// they accept or refuse a connection from the selected interface.
-	open := map[string][]int{}
-	if len(targets) > 0 {
-		o, alive := scanPorts(ctx, dialer, targets, set.Ports)
-		for _, ip := range targets {
-			if alive[ip] {
-				neighbors = append(neighbors, Neighbor{IP: ip})
-				open[ip] = o[ip]
-			}
+	// Probe the on-link hosts found by ARP and every extra address. Hosts in
+	// other subnets have no MAC we can see: they count as found when they
+	// answer anything (connect, refuse, ping, UDP reply).
+	probed := make([]string, 0, len(neighbors)+len(targets))
+	onLink := map[string]bool{}
+	for _, n := range neighbors {
+		probed = append(probed, n.IP)
+		onLink[n.IP] = true
+	}
+	probed = append(probed, targets...)
+	results, icmpOK := pr.probeAll(ctx, probed, tcp, udp, true)
+	if err := ctx.Err(); err != nil {
+		return err // incomplete: do not record
+	}
+	if !icmpOK {
+		log.Printf("scan of %s: ping unavailable (needs raw socket / NET_RAW); ICMP not tested", set.Interface)
+	}
+	for _, ip := range targets {
+		if results[ip] != nil {
+			neighbors = append(neighbors, Neighbor{IP: ip})
 		}
 	}
+
 	ips := make([]string, len(neighbors))
 	for i, n := range neighbors {
 		ips[i] = n.IP
 	}
-	// Reverse DNS runs alongside the port scan of the on-link hosts.
-	var names map[string]string
-	namesDone := make(chan struct{})
-	go func() {
-		defer close(namesDone)
-		names = LookupHostnames(ctx, ips)
-	}()
-	var onLink []string
-	for _, n := range neighbors {
-		if n.MAC != "" {
-			onLink = append(onLink, n.IP)
-		}
-	}
-	o, _ := scanPorts(ctx, dialer, onLink, set.Ports)
-	for ip, v := range o {
-		open[ip] = v
-	}
-	<-namesDone
+	names := LookupHostnames(ctx, ips)
 	if err := ctx.Err(); err != nil {
-		return err // incomplete: do not record
+		return err
 	}
 
+	now := time.Now()
 	hosts := make([]store.Host, len(neighbors))
+	data := policy.ScanData{At: now, Targets: probed, TCP: tcp, UDP: udp, ICMP: icmpOK, Hosts: map[string][]policy.Result{}}
 	for i, n := range neighbors {
-		hosts[i] = store.Host{MAC: n.MAC, IP: n.IP, Hostname: names[n.IP], OpenPorts: open[n.IP]}
+		h := store.Host{MAC: n.MAC, IP: n.IP, Hostname: names[n.IP]}
+		if r := results[n.IP]; r != nil {
+			h.OpenPorts = r.OpenTCP()
+		}
+		hosts[i] = h
 	}
-	s.store.Update(set.Interface, time.Now(), hosts)
+	for ip, r := range results {
+		data.Hosts[ip] = r.Results
+	}
+	s.store.SetScanData(set.Interface, data)
+	s.store.Update(set.Interface, now, hosts)
 	return nil
+}
+
+// mergePorts returns the sorted union of two port lists.
+func mergePorts(a, b []int) []int {
+	if len(b) == 0 {
+		return a
+	}
+	set := map[int]bool{}
+	for _, p := range a {
+		set[p] = true
+	}
+	for _, p := range b {
+		set[p] = true
+	}
+	out := make([]int, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	return out
 }
 
 const settingsKey = "scan"
 
 type savedSettings struct {
 	Ports     []int    `json:"ports"`
+	UDPPorts  []int    `json:"udpPorts"`
 	Interface string   `json:"interface"`
 	Method    string   `json:"method"`
 	Exclude   []string `json:"exclude"`

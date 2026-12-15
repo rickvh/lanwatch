@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS ports (
 	iface TEXT NOT NULL, key TEXT NOT NULL, port INTEGER NOT NULL,
 	open INTEGER NOT NULL, last_seen INTEGER NOT NULL,
 	PRIMARY KEY (iface, key, port));
+CREATE TABLE IF NOT EXISTS rules (
+	id INTEGER PRIMARY KEY, position INTEGER NOT NULL, source TEXT NOT NULL, dest TEXT NOT NULL,
+	proto TEXT NOT NULL, ports TEXT NOT NULL, action TEXT NOT NULL, comment TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS probes (iface TEXT PRIMARY KEY, data TEXT NOT NULL);
 `
 
 // Open returns a Store persisted in the SQLite database at path, creating it
@@ -70,6 +74,9 @@ func (s *Store) load() error {
 		return rows.Err()
 	}
 	if err := loadDesc(`SELECT name, description FROM iface_desc`, s.ifaceDesc); err != nil {
+		return err
+	}
+	if err := s.loadPolicy(); err != nil {
 		return err
 	}
 	if err := loadDesc(`SELECT mac, description FROM device_desc`, s.devDesc); err != nil {

@@ -37,14 +37,48 @@
       <legend>Interfaces to include (IP method)</legend>
       <div id="s-include-list"></div>
     </fieldset>
-    <label>Ports
+    <label>TCP ports
       <input id="s-ports" placeholder="22,80,443,8000-8100">
+    </label>
+    <label>UDP ports (empty = none)
+      <input id="s-udp" placeholder="53,123,161">
     </label>
     <div class="actions">
       <button type="submit">Save</button>
       <span id="saved" class="muted"></span>
     </div>
   </form>
+</section>
+
+<section class="policy">
+  <h2>Policy <span id="policy-badge" class="badge"></span> <span id="policy-note" class="muted"></span></h2>
+  <p class="muted">What may or may not be reachable from the selected interface. The first matching rule decides; probes
+    no rule covers are listed as unclassified. Rules with empty ports are checked against the scan ports above.</p>
+  <table id="rules">
+    <thead>
+      <tr><th>#</th><th>Action</th><th>Destination</th><th>Protocol</th><th>Ports</th><th>Comment</th><th>Last scan</th><th></th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <form id="rule-form" class="ruleform">
+    <select id="r-action" aria-label="Action">
+      <option value="deny">deny</option>
+      <option value="allow">allow</option>
+    </select>
+    <input id="r-dest" placeholder="destination: any, 10.0.10.5 or 10.0.10.0/24" aria-label="Destination">
+    <select id="r-proto" aria-label="Protocol">
+      <option value="any">any</option><option value="tcp">tcp</option><option value="udp">udp</option><option value="icmp">icmp</option>
+    </select>
+    <input id="r-ports" placeholder="ports (empty = any)" aria-label="Ports">
+    <input id="r-comment" placeholder="comment" maxlength="200" aria-label="Comment">
+    <button type="submit">Add rule</button>
+  </form>
+  <h3>Findings</h3>
+  <table id="findings">
+    <thead><tr><th>Finding</th><th>Host</th><th>Service</th><th>Result</th><th>Rule</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p id="no-findings" class="muted" hidden></p>
 </section>
 
 <section>

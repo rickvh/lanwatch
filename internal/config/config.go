@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	// DefaultUDPPorts is used when no -u flag is given.
+	DefaultUDPPorts = "53,123,161"
 	// DefaultPorts is used when no -p flag is given.
 	DefaultPorts = "21,22,23,25,53,80,110,139,143,443,445,3389,5900,8080"
 )
@@ -19,6 +21,7 @@ const (
 // Config is the result of parsing the command line.
 type Config struct {
 	Ports              []int
+	UDPPorts           []int  // may be empty
 	Interface          string // empty = auto-detect (default route)
 	Method             string // "mac" (own subnet, ARP) or "ip" (all subnets of all interfaces)
 	Listen             string
@@ -52,6 +55,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 
 	var (
 		ports   stringList
+		udp     string
 		iface   string
 		listen  string
 		dbPath  string
@@ -61,6 +65,8 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 	)
 	fs.Var(&ports, "p", "ports or port ranges to scan, e.g. 22,80,8000-8100 (repeatable; replaces the defaults)")
 	fs.Var(&ports, "ports", "same as -p")
+	fs.StringVar(&udp, "u", DefaultUDPPorts, "UDP ports to probe, e.g. 53,123,161 (empty = none)")
+	fs.StringVar(&udp, "udp-ports", DefaultUDPPorts, "same as -u")
 	fs.StringVar(&iface, "I", "", "network interface to scan (default: interface of the default route)")
 	fs.StringVar(&iface, "interface", "", "same as -I")
 	fs.StringVar(&method, "m", "mac", "scan method: mac (ARP on the interface's subnet) or ip (also probe the subnets of all interfaces)")
@@ -91,6 +97,11 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		return nil, err
 	}
 
+	udpPorts, err := ParseOptionalPorts(udp)
+	if err != nil {
+		return nil, err
+	}
+
 	devs := map[string]string{}
 	for mac, d := range devDesc {
 		hw, err := net.ParseMAC(mac)
@@ -102,6 +113,7 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 
 	return &Config{
 		Ports:              parsed,
+		UDPPorts:           udpPorts,
 		Interface:          iface,
 		Method:             method,
 		Listen:             listen,
@@ -109,6 +121,14 @@ func Parse(args []string, out io.Writer) (*Config, error) {
 		IfaceDescriptions:  ifDesc,
 		DeviceDescriptions: devs,
 	}, nil
+}
+
+// ParseOptionalPorts is ParsePorts for a single spec that may be empty (no ports).
+func ParseOptionalPorts(spec string) ([]int, error) {
+	if strings.TrimSpace(spec) == "" {
+		return nil, nil
+	}
+	return ParsePorts([]string{spec})
 }
 
 // ParsePorts parses specs such as "22", "80,443" and "8000-8100" into a sorted,
